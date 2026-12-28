@@ -1044,6 +1044,22 @@ static NSString *dayOf(NSDate *date) { return [date isKindOfClass:NSDate.class] 
 }
 @end
 
+#import "../UpdatePolicy.h"
+static NSString *const selectionKey = @"EncoreUpdateSelection";
+
+// Keep choices across refreshes, but publish only apps in the current list.
+// A native update must not remain hidden once an app no longer needs Encore.
+static void publishSelection(NSArray *apps, NSDictionary *choices) {
+    if (!apps) return; // No successful scan yet.
+    NSMutableDictionary *active = [NSMutableDictionary dictionary];
+    for (NSDictionary *app in apps) {
+        NSString *bid = app[@"id"];
+        if (ELValidID(bid)) active[bid] = choices[bid] ?: @NO;
+    }
+    if (![ELSnapshot() isEqual:active] && [active writeToFile:ELPolicyPath atomically:YES])
+        notify_post(EL_POLICY_CHANGED);
+}
+
 @interface NewerController : UITableViewController
 @end
 @implementation NewerController { NSDictionary *_notes; NSArray<NSDictionary *> *_apps; }
@@ -1058,7 +1074,16 @@ static NSString *dayOf(NSDate *date) { return [date isKindOfClass:NSDate.class] 
 }
 - (void)again { [NewerVersions.shared load:YES]; }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self changed]; }
-- (void)changed { _notes = versionNotes(); _apps = NewerVersions.shared.apps; if (!NewerVersions.shared.loading) [self.refreshControl endRefreshing]; [self.tableView reloadData]; }
+- (void)changed {
+    _notes = versionNotes();
+    _apps = NewerVersions.shared.apps;
+    if (!NewerVersions.shared.loading) {
+        [self.refreshControl endRefreshing];
+        if (!NewerVersions.shared.error)
+            publishSelection(_apps, [NSUserDefaults.standardUserDefaults dictionaryForKey:selectionKey]);
+    }
+    [self.tableView reloadData];
+}
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return MAX((NSInteger)_apps.count, 1); }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { return _apps.count ? EL(@"newer.header") : nil; }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section { return NewerVersions.shared.error ?: EL(@"newer.footer"); }
@@ -1076,7 +1101,22 @@ static NSString *dayOf(NSDate *date) { return [date isKindOfClass:NSDate.class] 
         content.image = iconOf(app[@"id"]);
         content.imageProperties.maximumSize = content.imageProperties.reservedLayoutSize = CGSizeMake(36, 36);
         content.imageProperties.tintColor = UIColor.tertiaryLabelColor;
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        NSString *bid = app[@"id"];
+        UISwitch *toggle = [UISwitch new];
+        toggle.accessibilityLabel = app[@"name"];
+        toggle.on = [[NSUserDefaults.standardUserDefaults dictionaryForKey:selectionKey][bid] boolValue];
+        __weak NewerController *owner = self;
+        [toggle addAction:[UIAction actionWithHandler:^(UIAction *action) {
+            NewerController *controller = owner;
+            if (!controller || !ELValidID(bid)) return;
+            UISwitch *sender = action.sender;
+            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+            NSMutableDictionary *choices = [[defaults dictionaryForKey:selectionKey] mutableCopy] ?: [NSMutableDictionary dictionary];
+            choices[bid] = @(sender.on);
+            [defaults setObject:choices forKey:selectionKey];
+            publishSelection(controller->_apps, choices);
+        }] forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
     }
     cell.contentConfiguration = content;
     return cell;

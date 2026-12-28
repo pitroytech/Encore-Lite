@@ -11,6 +11,7 @@
 #import <UIKit/UIKit.h>
 #import "../Localization.h"
 #import "../System.h"
+#import "../Activity.h"
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <os/log.h>
@@ -163,6 +164,7 @@ static BOOL fromDecryptDay(NSString *name) {
 @property (nonatomic, strong) UITapGestureRecognizer *tap;
 @property (nonatomic, strong) UILabel *overlay;
 @property (nonatomic, strong) UIImageView *cloud;
+@property (nonatomic, strong) UIControl *busy;
 @property (nonatomic, copy) NSString *openIdentifier;
 @property (nonatomic, copy) NSString *shown, *original, *name;       // the title written here, the App Store's own, and for which app
 @end
@@ -277,6 +279,33 @@ static void refresh(void) {
 }
 
 static IMP origLayout;
+// Cover the original control only during the post-install phase. Never
+// replace its accessibility title or mutate the App Store's purchase state.
+static void ELBusyButton(EncoreStoreButton *state) {
+    UIView *button = state.button;
+    if (!state.busy) {
+        UIControl *cover = [[UIControl alloc] initWithFrame:button.bounds];
+        cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        cover.backgroundColor = UIColor.secondarySystemBackgroundColor;
+        cover.isAccessibilityElement = YES;
+        cover.accessibilityLabel = [NSLocale.preferredLanguages.firstObject hasPrefix:@"vi"]
+            ? @"Đang xử lý" : @"Adapting";
+        cover.accessibilityTraits = UIAccessibilityTraitNotEnabled;
+        UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc]
+            initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        spinner.color = UIColor.systemBlueColor;
+        spinner.center = CGPointMake(CGRectGetMidX(cover.bounds), CGRectGetMidY(cover.bounds));
+        spinner.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
+                                   UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+        [cover addSubview:spinner];
+        [spinner startAnimating];
+        state.busy = cover;
+        [button addSubview:cover];
+    }
+    state.busy.layer.cornerRadius = CGRectGetHeight(button.bounds) / 2;
+    if (button.subviews.lastObject != state.busy) [button bringSubviewToFront:state.busy];
+}
+
 static void hookedLayout(UIView *self, SEL _cmd) {
     [buttons addObject:self];
     restore(stateOf(self, NO));
@@ -291,6 +320,14 @@ static void hookedLayout(UIView *self, SEL _cmd) {
     BOOL download = cloud || [text isEqualToString:@"GET"] || [text isEqualToString:@"获取"] || [text isEqualToString:getTitle];
     BOOL update = [text isEqualToString:@"UPDATE"] || [text isEqualToString:@"更新"];
     NSString *identifier = name ? installedApps[name] : nil;
+    if (ELActiveKey && ELAppKey(identifier) == ELActiveKey) {
+        ELBusyButton(stateOf(self, YES));
+        return;
+    }
+    if (before.busy) {
+        [before.busy removeFromSuperview];
+        before.busy = nil;
+    }
     static NSMutableDictionary *logged;                         // app -> its last state
     if (!logged) logged = [NSMutableDictionary dictionary];
     NSString *line = [NSString stringWithFormat:@"store=%@ installed=%@", cloud ? @"cloud" : text, identifier];
@@ -349,11 +386,59 @@ static void reloadUpdates(void) {               // main thread
 
 // On the main thread, once the App Store runs. While a library is loaded, this thread holds dyld's lock. Another one that is setting up a class can
 // want that lock, and a message to the same class from here then waits for it forever: the App Store stayed black (issue 47).
+#import "../UpdatePolicy.h"
+#include <dlfcn.h>
+#include <string.h>
+static BOOL hiddenUpdate(id update, NSDictionary *states) {
+    SEL raw = sel_registerName("rawUpdateDictionary");
+    id data = [update isKindOfClass:NSDictionary.class] ? update :
+        ([update respondsToSelector:raw] ? ((id(*)(id,SEL))objc_msgSend)(update,raw) : nil);
+    if (![data isKindOfClass:NSDictionary.class]) return NO;
+    NSString *bid = data[@"bundleId"];
+    if (!ELValidID(bid)) return NO;
+    if (states) return [states[bid] isEqual:@NO];
+    int t;
+    if (notify_register_check(ELChannel(bid).UTF8String,&t)) return NO;
+    uint64_t hidden = 0;
+    notify_get_state(t,&hidden);
+    notify_cancel(t);
+    return hidden == 1;
+}
+
+static void filterStore(void) {
+    dlopen("/System/Library/PrivateFrameworks/AppStoreDaemon.framework/AppStoreDaemon",RTLD_LAZY);
+    Class cls = NSClassFromString(@"ASDSoftwareUpdatesStore");
+    SEL sel = sel_registerName("getUpdatesWithCompletionBlock:");
+    Method m = cls ? class_getInstanceMethod(cls,sel) : NULL;
+    if (!m || method_getNumberOfArguments(m)!=3 || method_getTypeEncoding(m)[0]!='v') return;
+    char arg[16] = {};
+    method_getArgumentType(m,2,arg,sizeof(arg));
+    if (strncmp(arg,"@?",2)) return;
+    typedef void (^Reply)(NSArray *,NSError *);
+    IMP original = method_getImplementation(m);
+    method_setImplementation(m,imp_implementationWithBlock(^(id store, Reply reply) {
+        void (*call)(id,SEL,Reply) = (void(*)(id,SEL,Reply))original;
+        if (!reply) { call(store,sel,nil); return; }
+        call(store,sel,^(NSArray *items,NSError *error) {
+            if (error || ![items isKindOfClass:NSArray.class] || !items.count) { reply(items,error); return; }
+            NSDictionary *states = ELSnapshot();
+            NSMutableArray *visible = [NSMutableArray array];
+            for (id item in items) if (!hiddenUpdate(item,states)) [visible addObject:item];
+            reply(visible.count == items.count ? items : visible.copy,error);
+        });
+    }));
+}
+
 static void begin(void) {
     @autoreleasepool {
+        filterStore();
         Class offer = objc_getClass("_TtC8AppStore11OfferButton");
         if (!offer) { os_log(OS_LOG_DEFAULT, "EncoreStore: OfferButton class not found"); return; }
         buttons = [NSHashTable weakObjectsHashTable];
+        ELObserveActivity(^{
+            if (ELActiveKey) readInstalledApps();
+            for (UIView *button in buttons.allObjects) [button setNeedsLayout];
+        });
         readInstalledApps();
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:NSOperationQueue.mainQueue
                                                     usingBlock:^(NSNotification *note) { refresh(); reloadUpdates(); }];
