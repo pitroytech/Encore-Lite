@@ -1,0 +1,70 @@
+name: Rootless UI test
+on:
+  push:
+    branches: [ci/rootless-ui]
+permissions:
+  contents: read
+jobs:
+  rootless:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify official 0.5.7 rootless baseline
+        run: |
+          curl --retry 3 -fsSL https://repo.px86.dev/debs/dev.px86.encore-lite_0.5.7_iphoneos-arm64.deb -o base.deb
+          echo '422bfb8185b0d3339b652f025df6f6155dc561c067866b375e38f58186ea290a  base.deb' | shasum -a 256 -c -
+          python3 tweak/tests/localization.py
+      - run: HOMEBREW_NO_AUTO_UPDATE=1 brew install dpkg ldid
+      - name: Build control app and both UI libraries
+        run: |
+          set -eu
+          dpkg-deb -R base.deb staging
+          test "$(dpkg-deb -f base.deb Architecture)" = iphoneos-arm64
+          test "$(dpkg-deb -f base.deb Package)" = dev.px86.encore-lite
+          bash tweak/app/build_app.sh
+          ROOT=staging/var/jb
+          test -f "$ROOT/Applications/EncoreLite.app/EncoreLite"
+          cp -R build/app/EncoreLite.app/. "$ROOT/Applications/EncoreLite.app/"
+          for unit in launch/EncoreLaunch store/EncoreStore; do
+            lib=/var/jb/Library/MobileSubstrate/DynamicLibraries/$(basename "$unit").dylib
+            test -f "staging$lib"
+            xcrun --sdk iphoneos clang -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -arch arm64 -arch arm64e -miphoneos-version-min=16.0 -dynamiclib -O2 -fobjc-arc -Wall -Werror -DENCORE_VERSION='"0.5.7+ui.1"' -install_name "$lib" -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore "tweak/$unit.m" -o "staging$lib"
+            ldid -S "staging$lib"
+          done
+      - name: Package and verify Rootless only
+        run: |
+          set -eu
+          sed -i '' 's/^Version: .*/Version: 0.5.7+ui.1/' staging/DEBIAN/control
+          echo 'Conflicts: com.pitroytech.encoreindicator' > extra
+          python3 - <<'PY'
+          from pathlib import Path
+          c=Path('staging/DEBIAN/control')
+          text=c.read_text().rstrip()
+          if 'Conflicts:' in text:
+              text=text.replace('Conflicts:', 'Conflicts: com.pitroytech.encoreindicator,')
+          else:
+              text+='\n'+Path('extra').read_text().strip()
+          c.write_text(text+'\n')
+          PY
+          mkdir dist
+          deb=dist/dev.px86.encore-lite_0.5.7+ui.1_iphoneos-arm64.deb
+          dpkg-deb --root-owner-group -Zxz -b staging "$deb"
+          dpkg-deb -x "$deb" verify
+          dpkg-deb -f "$deb" Package Version Architecture Conflicts
+          for x in EncoreLaunch EncoreStore; do
+            f="verify/var/jb/Library/MobileSubstrate/DynamicLibraries/$x.dylib"
+            lipo -verify_arch arm64 arm64e "$f"
+            otool -hv "$f"
+          done
+          cmp build/app/EncoreLite.app/EncoreLite verify/var/jb/Applications/EncoreLite.app/EncoreLite
+          cd dist
+          shasum -a 256 *.deb > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Encore-Lite-Rootless-UI
+          path: dist/
+          retention-days: 5
+          if-no-files-found: error
