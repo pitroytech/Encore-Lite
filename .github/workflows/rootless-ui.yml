@@ -6,8 +6,8 @@ permissions:
   contents: read
 jobs:
   rootless:
-    runs-on: macos-26
-    timeout-minutes: 20
+    runs-on: macos-15-intel
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,7 +17,10 @@ jobs:
           curl --retry 3 -fsSL https://repo.px86.dev/debs/dev.px86.encore-lite_0.5.7_iphoneos-arm64.deb -o base.deb
           echo '422bfb8185b0d3339b652f025df6f6155dc561c067866b375e38f58186ea290a  base.deb' | shasum -a 256 -c -
           python3 tweak/tests/localization.py
-      - run: HOMEBREW_NO_AUTO_UPDATE=1 brew install dpkg ldid
+      - name: Prepare packaging tools
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          brew install dpkg ldid || { command -v dpkg-deb && command -v ldid; }
       - name: Build control app and both UI libraries
         run: |
           set -eu
