@@ -69,7 +69,7 @@ jobs:
           dpkg-deb -f "$deb" Package Version Architecture Conflicts
           for x in EncoreLaunch EncoreStore; do
             f="verify/var/jb/Library/MobileSubstrate/DynamicLibraries/$x.dylib"
-            lipo -verify_arch arm64 arm64e "$f"
+            lipo "$f" -verify_arch arm64 arm64e
             otool -hv "$f"
           done
           cmp build/app/EncoreLite.app/EncoreLite verify/var/jb/Applications/EncoreLite.app/EncoreLite
