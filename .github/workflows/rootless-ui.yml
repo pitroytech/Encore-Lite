@@ -48,11 +48,17 @@ jobs:
           else:
               text+='\n'+Path('extra').read_text().strip()
           c.write_text(text+'\n')
+          import hashlib
+          root=Path('staging')
+          files=sorted(p for p in (root/'var').rglob('*') if p.is_file() and not p.is_symlink())
+          (c.parent/'md5sums').write_text(''.join(
+              f'{hashlib.md5(p.read_bytes()).hexdigest()}  {p.relative_to(root)}\n' for p in files))
           PY
           mkdir dist
           deb=dist/dev.px86.encore-lite_0.5.7+ui.1_iphoneos-arm64.deb
           dpkg-deb --root-owner-group -Zxz -b staging "$deb"
           dpkg-deb -x "$deb" verify
+          (cd verify && md5 -q var/jb/Applications/EncoreLite.app/EncoreLite)
           dpkg-deb -f "$deb" Package Version Architecture Conflicts
           for x in EncoreLaunch EncoreStore; do
             f="verify/var/jb/Library/MobileSubstrate/DynamicLibraries/$x.dylib"
