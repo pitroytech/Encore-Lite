@@ -386,64 +386,8 @@ static void reloadUpdates(void) {               // main thread
 
 // On the main thread, once the App Store runs. While a library is loaded, this thread holds dyld's lock. Another one that is setting up a class can
 // want that lock, and a message to the same class from here then waits for it forever: the App Store stayed black (issue 47).
-#import "../UpdatePolicy.h"
-#include <dlfcn.h>
-#include <string.h>
-static BOOL hiddenUpdate(id update, NSDictionary *states) {
-    SEL raw = sel_registerName("rawUpdateDictionary");
-    id data = [update isKindOfClass:NSDictionary.class] ? update :
-        ([update respondsToSelector:raw] ? ((id(*)(id,SEL))objc_msgSend)(update,raw) : nil);
-    if (![data isKindOfClass:NSDictionary.class]) return NO;
-    NSString *bid = data[@"bundleId"];
-    if (!ELValidID(bid)) return NO;
-    if (states) return [states[bid] isEqual:@NO];
-    int t;
-    if (notify_register_check(ELChannel(bid).UTF8String,&t)) return NO;
-    uint64_t hidden = 0;
-    notify_get_state(t,&hidden);
-    notify_cancel(t);
-    return hidden == 1;
-}
-
-static void filterList(const char *name, const char *selector) {
-    Class cls = objc_getClass(name);
-    SEL sel = sel_registerName(selector);
-    Method m = cls ? class_getInstanceMethod(cls,sel) : NULL;
-    os_log(OS_LOG_DEFAULT, "EncoreStore: %{public}s %{public}s %{public}s", name, selector, m ? method_getTypeEncoding(m) : "is missing");
-    if (!m || method_getNumberOfArguments(m)!=3 || method_getTypeEncoding(m)[0]!='v') return;
-    char arg[16] = {};
-    method_getArgumentType(m,2,arg,sizeof(arg));
-    if (strncmp(arg,"@?",2)) return;
-    typedef void (^Reply)(NSArray *,NSError *);
-    IMP original = method_getImplementation(m);
-    method_setImplementation(m,imp_implementationWithBlock(^(id store, Reply reply) {
-        void (*call)(id,SEL,Reply) = (void(*)(id,SEL,Reply))original;
-        if (!reply) { call(store,sel,nil); return; }
-        call(store,sel,^(NSArray *items,NSError *error) {
-            // Without compatibility the App Store only offers what this iOS runs: nothing of that is hidden.
-            if (error || ![items isKindOfClass:NSArray.class] || !items.count ||
-                !access(kSpoofOff.fileSystemRepresentation, F_OK)) { reply(items,error); return; }
-            NSDictionary *states = ELSnapshot();
-            NSMutableArray *visible = [NSMutableArray array];
-            for (id item in items) if (!hiddenUpdate(item,states)) [visible addObject:item];
-            os_log(OS_LOG_DEFAULT, "EncoreStore: %{public}s offers %lu updates, %lu hidden", name,
-                   (unsigned long)items.count, (unsigned long)(items.count - visible.count));
-            reply(visible.count == items.count ? items : visible.copy,error);
-        });
-    }));
-}
-
-// iOS 17's App Store can ask either class, and neither calls the other.
-static void filterStore(void) {
-    dlopen("/System/Library/PrivateFrameworks/AppStoreDaemon.framework/AppStoreDaemon",RTLD_LAZY);
-    const char *classes[] = {"ASDSoftwareUpdatesStore", "ASDUpdatesService"};
-    const char *selectors[] = {"getUpdatesWithCompletionBlock:", "getUpdatesIncludingMetricsWithCompletionBlock:"};
-    for (int c = 0; c < 2; c++) for (int s = 0; s < 2; s++) filterList(classes[c], selectors[s]);
-}
-
 static void begin(void) {
     @autoreleasepool {
-        filterStore();
         Class offer = objc_getClass("_TtC8AppStore11OfferButton");
         if (!offer) { os_log(OS_LOG_DEFAULT, "EncoreStore: OfferButton class not found"); return; }
         buttons = [NSHashTable weakObjectsHashTable];

@@ -903,10 +903,15 @@ static NSComparisonResult compareVersions(NSString *one, NSString *two) {
 }
 
 #import "../UpdatePolicy.h"
-static NSString *const selectionKey = @"EncoreUpdateSelection";
+static NSString *const selectionKey = @"EncoreUpdateSelection", *const hiddenKey = @"EncoreHiddenUpdates";
 
 // Every update is shown until its switch is turned off. Keep choices across refreshes, but publish only the hidden apps of the
 // current list: a native update must not remain hidden once an app no longer needs Encore.
+static NSString *installedVersion(NSString *bid) {
+    id proxy = ((id (*)(id, SEL, id))objc_msgSend)(NSClassFromString(@"LSApplicationProxy"), NSSelectorFromString(@"applicationProxyForIdentifier:"), bid);
+    if (![proxy respondsToSelector:NSSelectorFromString(@"isInstalled")] || ![[proxy valueForKey:@"isInstalled"] boolValue]) return nil;
+    return [proxy respondsToSelector:NSSelectorFromString(@"shortVersionString")] ? [proxy valueForKey:@"shortVersionString"] : nil;
+}
 static BOOL showsUpdate(NSString *bid) {
     id choice = [NSUserDefaults.standardUserDefaults dictionaryForKey:selectionKey][bid];
     return ![choice isKindOfClass:NSNumber.class] || [choice boolValue];
@@ -914,10 +919,14 @@ static BOOL showsUpdate(NSString *bid) {
 static void publishSelection(NSArray *apps) {
     if (!apps) return; // No successful scan yet.
     NSMutableDictionary *active = [NSMutableDictionary dictionary];
+    NSMutableDictionary *hidden = [[NSUserDefaults.standardUserDefaults dictionaryForKey:hiddenKey] mutableCopy] ?: [NSMutableDictionary dictionary];
     for (NSDictionary *app in apps) {
         NSString *bid = app[@"id"];
-        if (ELValidID(bid) && !showsUpdate(bid)) active[bid] = @NO;
+        if (!ELValidID(bid) || showsUpdate(bid)) continue;
+        active[bid] = @NO;
+        hidden[bid] = @{@"track": app[@"track"], @"country": app[@"country"]};
     }
+    [NSUserDefaults.standardUserDefaults setObject:hidden forKey:hiddenKey];
     if (![(ELSnapshot() ?: @{}) isEqual:active] && [active writeToFile:ELPolicyPath atomically:YES])
         notify_post(EL_POLICY_CHANGED);
 }
@@ -978,6 +987,17 @@ static void publishSelection(NSArray *apps) {
         if (!byCountry[code]) byCountry[code] = [NSMutableArray array];
         [byCountry[code] addObject:track]; installed[track] = identifier;
     }
+    // The daemon forgets the hidden ones (tweak/installer), so they are asked for by what was noted: their switches have to stay.
+    NSMutableDictionary *hidden = [[NSUserDefaults.standardUserDefaults dictionaryForKey:hiddenKey] mutableCopy] ?: [NSMutableDictionary dictionary], *own = [NSMutableDictionary dictionary];
+    const BOOL offered = access(kOffFile.fileSystemRepresentation, F_OK) != 0 || ELDecryptDay() == ELDecryptDayAll;
+    for (NSString *identifier in hidden.allKeys) {
+        NSString *track = text(hidden[identifier][@"track"]), *code = text(hidden[identifier][@"country"]), *version = installedVersion(identifier);
+        if (installed[track] || !version.length || !track.length || !code.length) { if (showsUpdate(identifier) || !version.length) [hidden removeObjectForKey:identifier]; continue; }
+        if (!offered) continue;
+        if (!byCountry[code]) byCountry[code] = [NSMutableArray array];
+        [byCountry[code] addObject:track]; installed[track] = identifier; own[track] = version;
+    }
+    [NSUserDefaults.standardUserDefaults setObject:hidden forKey:hiddenKey];
     NSMutableArray *found = [NSMutableArray array]; __block NSError *failed = nil; dispatch_group_t group = dispatch_group_create();
     NSString *system = UIDevice.currentDevice.systemVersion;
     for (NSString *code in byCountry) for (NSUInteger i = 0; i < byCountry[code].count; i += 50) {
@@ -993,7 +1013,8 @@ static void publishSelection(NSArray *apps) {
                     if (![app isKindOfClass:NSDictionary.class]) continue;
                     NSString *track = [NSString stringWithFormat:@"%@", app[@"trackId"]], *minimum = text(app[@"minimumOsVersion"]);
                     if (!installed[track] || !minimum.length || minimum.integerValue >= 26 || compareVersions(minimum, system) != NSOrderedDescending) continue;
-                    [found addObject:@{@"id": installed[track], @"track": track, @"name": text(app[@"trackName"]), @"version": text(app[@"version"]), @"minimum": minimum}];
+                    if (own[track] && compareVersions(own[track], text(app[@"version"])) != NSOrderedAscending) continue;      // updated since
+                    [found addObject:@{@"id": installed[track], @"track": track, @"country": code, @"name": text(app[@"trackName"]), @"version": text(app[@"version"]), @"minimum": minimum}];
                 }
             }
             dispatch_group_leave(group);
@@ -1118,6 +1139,7 @@ static NSString *dayOf(NSDate *date) { return [date isKindOfClass:NSDate.class] 
             choices[bid] = @(sender.on);
             [defaults setObject:choices forKey:selectionKey];
             publishSelection(controller->_apps);
+            if (sender.on) [NewerVersions.shared load:YES];         // Apple sends it again
         }] forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = toggle;
     }
