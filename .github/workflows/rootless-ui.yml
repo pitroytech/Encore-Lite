@@ -21,6 +21,8 @@ jobs:
           curl --retry 3 -fsSL https://repo.px86.dev/debs/dev.px86.encore-lite_0.5.7_iphoneos-arm64.deb -o base.deb
           echo '422bfb8185b0d3339b652f025df6f6155dc561c067866b375e38f58186ea290a  base.deb' | shasum -a 256 -c -
           python3 tweak/tests/localization.py
+          python3 tweak/tests/update_list.py
+          python3 tweak/tests/waiting.py
       - name: Get ldid
         run: |
           set -eu
@@ -41,7 +43,7 @@ jobs:
           for unit in launch/EncoreLaunch store/EncoreStore installer/EncoreInstaller; do
             name=$(basename "$unit"); more=
             if [ "$name" = EncoreInstaller ]; then more=-lsqlite3; fi
-            xcrun --sdk iphoneos clang -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -arch arm64 -arch arm64e -miphoneos-version-min=16.0 -dynamiclib -O2 -fobjc-arc -Wall -Werror '-DENCORE_VERSION="0.5.7+ui.4"' -install_name "/var/jb/Library/MobileSubstrate/DynamicLibraries/$name.dylib" -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore $more "tweak/$unit.m" -o "libs/$name.dylib"
+            xcrun --sdk iphoneos clang -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -arch arm64 -arch arm64e -miphoneos-version-min=16.0 -dynamiclib -O2 -fobjc-arc -Wall -Werror '-DENCORE_VERSION="0.5.7+ui.5"' -install_name "/var/jb/Library/MobileSubstrate/DynamicLibraries/$name.dylib" -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore $more "tweak/$unit.m" -o "libs/$name.dylib"
             ldid -S "libs/$name.dylib"
             lipo "libs/$name.dylib" -verify_arch arm64 arm64e
             otool -L "libs/$name.dylib"
@@ -50,7 +52,7 @@ jobs:
         run: |
           set -eu
           libs=/var/jb/Library/MobileSubstrate/DynamicLibraries
-          python3 .github/repack.py base.deb dist/dev.px86.encore-lite_0.5.7+ui.4_iphoneos-arm64.deb 0.5.7+ui.4 \
+          python3 .github/repack.py base.deb dist/dev.px86.encore-lite_0.5.7+ui.5_iphoneos-arm64.deb 0.5.7+ui.5 \
             /var/jb/Applications/EncoreLite.app=build/app/EncoreLite.app \
             $libs/EncoreLaunch.dylib=libs/EncoreLaunch.dylib $libs/EncoreStore.dylib=libs/EncoreStore.dylib $libs/EncoreInstaller.dylib=libs/EncoreInstaller.dylib
           cd dist
