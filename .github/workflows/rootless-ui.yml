@@ -11,7 +11,7 @@ jobs:
       matrix:
         runner: [macos-26, macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 50
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,59 +21,38 @@ jobs:
           curl --retry 3 -fsSL https://repo.px86.dev/debs/dev.px86.encore-lite_0.5.7_iphoneos-arm64.deb -o base.deb
           echo '422bfb8185b0d3339b652f025df6f6155dc561c067866b375e38f58186ea290a  base.deb' | shasum -a 256 -c -
           python3 tweak/tests/localization.py
-      - name: Prepare packaging tools
+      - name: Get ldid
         run: |
-          export HOMEBREW_NO_AUTO_UPDATE=1
-          brew install dpkg ldid || { command -v dpkg-deb && command -v ldid; }
+          set -eu
+          case "$(uname -m)" in
+            arm64) sum=99b8c3052c188184e259b9c512f8ceb7c40ca89e44c99bb96b38c4bd635ff4df ;;
+            *) sum=d15baf446b7908b202210f3d852e8ba794c6fba4d7f83fe55f9db89b2a2ff9f6 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --retry 3 -fsSL "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_$(uname -m)" -o "$RUNNER_TEMP/bin/ldid"
+          echo "$sum  $RUNNER_TEMP/bin/ldid" | shasum -a 256 -c -
+          chmod 755 "$RUNNER_TEMP/bin/ldid"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Build control app and libraries
         run: |
           set -eu
-          dpkg-deb -R base.deb staging
-          test "$(dpkg-deb -f base.deb Architecture)" = iphoneos-arm64
-          test "$(dpkg-deb -f base.deb Package)" = dev.px86.encore-lite
           bash tweak/app/build_app.sh
-          ROOT=staging/var/jb
-          test -f "$ROOT/Applications/EncoreLite.app/EncoreLite"
-          cp -R build/app/EncoreLite.app/. "$ROOT/Applications/EncoreLite.app/"
+          mkdir -p libs dist
           for unit in launch/EncoreLaunch store/EncoreStore installer/EncoreInstaller; do
-            lib=/var/jb/Library/MobileSubstrate/DynamicLibraries/$(basename "$unit").dylib
-            test -f "staging$lib"
-            more=; [ "$unit" = installer/EncoreInstaller ] && more=-lsqlite3
-            xcrun --sdk iphoneos clang -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -arch arm64 -arch arm64e -miphoneos-version-min=16.0 -dynamiclib -O2 -fobjc-arc -Wall -Werror -DENCORE_VERSION='"0.5.7+ui.4"' -install_name "$lib" -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore $more "tweak/$unit.m" -o "staging$lib"
-            ldid -S "staging$lib"
+            name=$(basename "$unit"); more=
+            if [ "$name" = EncoreInstaller ]; then more=-lsqlite3; fi
+            xcrun --sdk iphoneos clang -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -arch arm64 -arch arm64e -miphoneos-version-min=16.0 -dynamiclib -O2 -fobjc-arc -Wall -Werror '-DENCORE_VERSION="0.5.7+ui.4"' -install_name "/var/jb/Library/MobileSubstrate/DynamicLibraries/$name.dylib" -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore $more "tweak/$unit.m" -o "libs/$name.dylib"
+            ldid -S "libs/$name.dylib"
+            lipo "libs/$name.dylib" -verify_arch arm64 arm64e
+            otool -L "libs/$name.dylib"
           done
-      - name: Package and verify Rootless only
+      - name: Package Rootless only
         run: |
           set -eu
-          sed -i '' 's/^Version: .*/Version: 0.5.7+ui.4/' staging/DEBIAN/control
-          echo 'Conflicts: com.pitroytech.encoreindicator' > extra
-          python3 - <<'PY'
-          from pathlib import Path
-          c=Path('staging/DEBIAN/control')
-          text=c.read_text().rstrip()
-          if 'Conflicts:' in text:
-              text=text.replace('Conflicts:', 'Conflicts: com.pitroytech.encoreindicator,')
-          else:
-              text+='\n'+Path('extra').read_text().strip()
-          c.write_text(text+'\n')
-          import hashlib
-          root=Path('staging')
-          files=sorted(p for p in (root/'var').rglob('*') if p.is_file() and not p.is_symlink())
-          (c.parent/'md5sums').write_text(''.join(
-              f'{hashlib.md5(p.read_bytes()).hexdigest()}  {p.relative_to(root)}\n' for p in files))
-          PY
-          mkdir dist
-          deb=dist/dev.px86.encore-lite_0.5.7+ui.4_iphoneos-arm64.deb
-          dpkg-deb --root-owner-group -Zxz -b staging "$deb"
-          dpkg-deb -x "$deb" verify
-          (cd verify && md5 -q var/jb/Applications/EncoreLite.app/EncoreLite)
-          dpkg-deb -f "$deb" Package Version Architecture Conflicts
-          for x in EncoreLaunch EncoreStore EncoreInstaller; do
-            f="verify/var/jb/Library/MobileSubstrate/DynamicLibraries/$x.dylib"
-            lipo "$f" -verify_arch arm64 arm64e
-            otool -hv "$f"
-          done
-          cmp build/app/EncoreLite.app/EncoreLite verify/var/jb/Applications/EncoreLite.app/EncoreLite
+          libs=/var/jb/Library/MobileSubstrate/DynamicLibraries
+          python3 .github/repack.py base.deb dist/dev.px86.encore-lite_0.5.7+ui.4_iphoneos-arm64.deb 0.5.7+ui.4 \
+            /var/jb/Applications/EncoreLite.app=build/app/EncoreLite.app \
+            $libs/EncoreLaunch.dylib=libs/EncoreLaunch.dylib $libs/EncoreStore.dylib=libs/EncoreStore.dylib $libs/EncoreInstaller.dylib=libs/EncoreInstaller.dylib
           cd dist
           shasum -a 256 *.deb > SHA256SUMS
       - uses: actions/upload-artifact@v4
