@@ -25,7 +25,7 @@ jobs:
         run: |
           export HOMEBREW_NO_AUTO_UPDATE=1
           brew install dpkg ldid || { command -v dpkg-deb && command -v ldid; }
-      - name: Build control app and both UI libraries
+      - name: Build control app and libraries
         run: |
           set -eu
           dpkg-deb -R base.deb staging
@@ -35,16 +35,17 @@ jobs:
           ROOT=staging/var/jb
           test -f "$ROOT/Applications/EncoreLite.app/EncoreLite"
           cp -R build/app/EncoreLite.app/. "$ROOT/Applications/EncoreLite.app/"
-          for unit in launch/EncoreLaunch store/EncoreStore; do
+          for unit in launch/EncoreLaunch store/EncoreStore installer/EncoreInstaller; do
             lib=/var/jb/Library/MobileSubstrate/DynamicLibraries/$(basename "$unit").dylib
             test -f "staging$lib"
-            xcrun --sdk iphoneos clang -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -arch arm64 -arch arm64e -miphoneos-version-min=16.0 -dynamiclib -O2 -fobjc-arc -Wall -Werror -DENCORE_VERSION='"0.5.7+ui.3"' -install_name "$lib" -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore "tweak/$unit.m" -o "staging$lib"
+            more=; [ "$unit" = installer/EncoreInstaller ] && more=-lsqlite3
+            xcrun --sdk iphoneos clang -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -arch arm64 -arch arm64e -miphoneos-version-min=16.0 -dynamiclib -O2 -fobjc-arc -Wall -Werror -DENCORE_VERSION='"0.5.7+ui.4"' -install_name "$lib" -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore $more "tweak/$unit.m" -o "staging$lib"
             ldid -S "staging$lib"
           done
       - name: Package and verify Rootless only
         run: |
           set -eu
-          sed -i '' 's/^Version: .*/Version: 0.5.7+ui.3/' staging/DEBIAN/control
+          sed -i '' 's/^Version: .*/Version: 0.5.7+ui.4/' staging/DEBIAN/control
           echo 'Conflicts: com.pitroytech.encoreindicator' > extra
           python3 - <<'PY'
           from pathlib import Path
@@ -62,12 +63,12 @@ jobs:
               f'{hashlib.md5(p.read_bytes()).hexdigest()}  {p.relative_to(root)}\n' for p in files))
           PY
           mkdir dist
-          deb=dist/dev.px86.encore-lite_0.5.7+ui.3_iphoneos-arm64.deb
+          deb=dist/dev.px86.encore-lite_0.5.7+ui.4_iphoneos-arm64.deb
           dpkg-deb --root-owner-group -Zxz -b staging "$deb"
           dpkg-deb -x "$deb" verify
           (cd verify && md5 -q var/jb/Applications/EncoreLite.app/EncoreLite)
           dpkg-deb -f "$deb" Package Version Architecture Conflicts
-          for x in EncoreLaunch EncoreStore; do
+          for x in EncoreLaunch EncoreStore EncoreInstaller; do
             f="verify/var/jb/Library/MobileSubstrate/DynamicLibraries/$x.dylib"
             lipo "$f" -verify_arch arm64 arm64e
             otool -hv "$f"
