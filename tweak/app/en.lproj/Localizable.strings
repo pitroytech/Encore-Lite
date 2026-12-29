@@ -85,7 +85,7 @@
 "newer.row" = "Apps You Can Update";
 "newer.hint" = "Apps you have whose latest version needs a newer iOS.";
 "newer.header" = "Latest version needs a newer iOS";
-"newer.footer" = "Turn on to show in App Store updates. Tap a name for details. This does not disable automatic updates. Pull down to refresh.";
+"newer.footer" = "Turn off to hide an app from App Store updates. Tap a name for details. This does not disable automatic updates. Pull down to refresh.";
 "newer.loading" = "Checking…";
 "newer.none" = "Nothing to update";
 "newer.failed" = "Could not check";

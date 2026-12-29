@@ -905,18 +905,20 @@ static NSComparisonResult compareVersions(NSString *one, NSString *two) {
 #import "../UpdatePolicy.h"
 static NSString *const selectionKey = @"EncoreUpdateSelection";
 
-// Keep choices across refreshes, but publish only apps in the current list.
-// A native update must not remain hidden once an app no longer needs Encore.
-// Nothing is hidden before the page with the switches was opened once.
+// Every update is shown until its switch is turned off. Keep choices across refreshes, but publish only the hidden apps of the
+// current list: a native update must not remain hidden once an app no longer needs Encore.
+static BOOL showsUpdate(NSString *bid) {
+    id choice = [NSUserDefaults.standardUserDefaults dictionaryForKey:selectionKey][bid];
+    return ![choice isKindOfClass:NSNumber.class] || [choice boolValue];
+}
 static void publishSelection(NSArray *apps) {
-    NSDictionary *choices = [NSUserDefaults.standardUserDefaults dictionaryForKey:selectionKey];
-    if (!apps || !choices) return; // No successful scan yet, or never asked for.
+    if (!apps) return; // No successful scan yet.
     NSMutableDictionary *active = [NSMutableDictionary dictionary];
     for (NSDictionary *app in apps) {
         NSString *bid = app[@"id"];
-        if (ELValidID(bid)) active[bid] = choices[bid] ?: @NO;
+        if (ELValidID(bid) && !showsUpdate(bid)) active[bid] = @NO;
     }
-    if (![ELSnapshot() isEqual:active] && [active writeToFile:ELPolicyPath atomically:YES])
+    if (![(ELSnapshot() ?: @{}) isEqual:active] && [active writeToFile:ELPolicyPath atomically:YES])
         notify_post(EL_POLICY_CHANGED);
 }
 
@@ -1081,11 +1083,7 @@ static NSString *dayOf(NSDate *date) { return [date isKindOfClass:NSDate.class] 
     _apps = NewerVersions.shared.apps;
     if (!NewerVersions.shared.loading) {
         [self.refreshControl endRefreshing];
-        if (!NewerVersions.shared.error) {
-            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-            if (_apps && ![defaults dictionaryForKey:selectionKey]) [defaults setObject:@{} forKey:selectionKey];
-            publishSelection(_apps);
-        }
+        if (!NewerVersions.shared.error) publishSelection(_apps);
     }
     [self.tableView reloadData];
 }
@@ -1109,7 +1107,7 @@ static NSString *dayOf(NSDate *date) { return [date isKindOfClass:NSDate.class] 
         NSString *bid = app[@"id"];
         UISwitch *toggle = [UISwitch new];
         toggle.accessibilityLabel = app[@"name"];
-        toggle.on = [[NSUserDefaults.standardUserDefaults dictionaryForKey:selectionKey][bid] boolValue];
+        toggle.on = showsUpdate(bid);
         __weak NewerController *owner = self;
         [toggle addAction:[UIAction actionWithHandler:^(UIAction *action) {
             NewerController *controller = owner;

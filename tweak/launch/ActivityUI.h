@@ -34,8 +34,8 @@ static UIView *ELMark(CGFloat size) {
     return mark;
 }
 
-// The cameras behind the Dynamic Island have no pixels. The black shape grows past both of them, and the ball rolls from one side to
-// the other: it passes behind the cameras. Sizes are those of the iPhone 14 Pro and 15, in points of a screen that is not zoomed.
+// The cameras behind the Dynamic Island have no pixels. The black shape grows past both of them, with the icon on the left and a ring
+// that turns on the right. Sizes are those of the iPhone 14 Pro and 15, in points of a screen that is not zoomed.
 static const CGFloat ELIslandWidth = 126, ELIslandHeight = 37, ELIslandTop = 11, ELIslandSide = 28;
 
 static UIImageView *ELBall(CGFloat size, CGFloat scale) {
@@ -70,6 +70,41 @@ static void ELRoll(UIView *ball, CGFloat travel) {
         roll.removedOnCompletion = NO;                  // stays when SpringBoard goes to the background
         [ball.layer addAnimation:roll forKey:axis];
     }
+}
+
+static void ELBreathe(UIView *ball) {
+    if (UIAccessibilityIsReduceMotionEnabled()) return;
+    CABasicAnimation *breath = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    breath.fromValue = @0.86;
+    breath.toValue = @1;
+    breath.duration = 1.3;
+    breath.autoreverses = YES;
+    breath.repeatCount = HUGE_VALF;
+    breath.removedOnCompletion = NO;
+    breath.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    [ball.layer addAnimation:breath forKey:@"breath"];
+}
+
+static UIView *ELRing(CGFloat size, CGFloat line) {
+    UIView *ring = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size, size)];
+    UIBezierPath *circle = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(ring.bounds, line / 2, line / 2)];
+    for (int part = 0; part < 2; part++) {
+        CAShapeLayer *arc = [CAShapeLayer layer];
+        arc.path = circle.CGPath;
+        arc.lineWidth = line;
+        arc.fillColor = nil;
+        arc.lineCap = kCALineCapRound;
+        arc.strokeColor = (part ? [UIColor colorWithRed:1 green:0.37 blue:0.55 alpha:1] : [UIColor colorWithWhite:1 alpha:0.22]).CGColor;
+        if (part) arc.strokeEnd = 0.3;
+        [ring.layer addSublayer:arc];
+    }
+    CABasicAnimation *turn = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+    turn.toValue = @(2 * M_PI);
+    turn.duration = 1.5;
+    turn.repeatCount = HUGE_VALF;
+    turn.removedOnCompletion = NO;
+    [ring.layer addAnimation:turn forKey:@"turn"];
+    return ring;
 }
 
 static void ELHideCenter(BOOL animated) {
@@ -116,10 +151,13 @@ static void ELCenter(void) {
         shape.layer.cornerCurve = kCACornerCurveContinuous;
         shape.clipsToBounds = YES;
         UIView *ball = ELBall(size, scale);
-        ball.center = CGPointMake(width / 2, height / 2);
+        UIView *ring = ELRing(17 * zoom, 2.5 * zoom);
+        ball.center = CGPointMake(height / 2, height / 2);      // in the middle of the round ends
+        ring.center = CGPointMake(width - height / 2, height / 2);
         [shape addSubview:ball];
+        [shape addSubview:ring];
         [root addSubview:shape];
-        ELRoll(ball, (width - height) / 2);                     // up to the middle of the round ends
+        ELBreathe(ball);
         shape.transform = CGAffineTransformMakeScale(ELIslandWidth / (ELIslandWidth + 2 * ELIslandSide), 1);
         [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.75 initialSpringVelocity:0 options:0
                          animations:^{ shape.transform = CGAffineTransformIdentity; } completion:nil];
