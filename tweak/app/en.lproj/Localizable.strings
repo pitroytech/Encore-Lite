@@ -86,7 +86,8 @@
 "newer.hint" = "Apps you have whose latest version needs a newer iOS.";
 "newer.header" = "Latest version needs a newer iOS";
 "newer.footer" = "Turn off to hide an app from App Store updates. Tap a name for details. This does not disable automatic updates. Pull down to refresh.";
-"newer.loading" = "Checking…";
+"newer.asking" = "Asking the App Store for updates…";
+"newer.progress" = "Checking %lu of %lu apps…";
 "newer.none" = "Nothing to update";
 "newer.failed" = "Could not check";
 "newer.missing" = "This iOS has no such function.";

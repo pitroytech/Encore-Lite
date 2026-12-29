@@ -36,7 +36,7 @@ static UIView *ELMark(CGFloat size) {
 
 // The cameras behind the Dynamic Island have no pixels. The black shape grows past both of them, with the icon on the left and a ring
 // that turns on the right. Sizes are those of the iPhone 14 Pro and 15, in points of a screen that is not zoomed.
-static const CGFloat ELIslandWidth = 126, ELIslandHeight = 37, ELIslandTop = 11, ELIslandSide = 28;
+static const CGFloat ELIslandWidth = 126, ELIslandHeight = 37, ELIslandTop = 11, ELIslandSide = 28, ELIslandMark = 16, ELIslandLift = 1.5;
 
 static UIImageView *ELBall(CGFloat size, CGFloat scale) {
     SEL icon = sel_registerName("_applicationIconImageForBundleIdentifier:format:scale:");
@@ -144,16 +144,18 @@ static void ELCenter(void) {
     CGFloat top = MAX(ELWindow.safeAreaInsets.top, CGRectGetHeight(found.statusBarManager.statusBarFrame));
     CGFloat zoom = 3 / MAX(found.screen.nativeScale, 1);        // Display Zoom draws the same island with fewer points
     if (top > 50 * MIN(zoom, 1)) {                              // a notch ends at 50 or above
-        CGFloat width = (ELIslandWidth + 2 * ELIslandSide) * zoom, height = ELIslandHeight * zoom, size = 22 * zoom;
+        CGFloat width = (ELIslandWidth + 2 * ELIslandSide) * zoom, height = ELIslandHeight * zoom, size = ELIslandMark * zoom;
         UIView *shape = [[UIView alloc] initWithFrame:CGRectMake(middle - width / 2, ELIslandTop * zoom, width, height)];
         shape.backgroundColor = UIColor.blackColor;
         shape.layer.cornerRadius = height / 2;
         shape.layer.cornerCurve = kCACornerCurveContinuous;
         shape.clipsToBounds = YES;
         UIView *ball = ELBall(size, scale);
-        UIView *ring = ELRing(17 * zoom, 2.5 * zoom);
-        ball.center = CGPointMake(height / 2, height / 2);      // in the middle of the round ends
-        ring.center = CGPointMake(width - height / 2, height / 2);
+        UIView *ring = ELRing(size, 2.5 * zoom);
+        // Half way between the cameras and the outer edge. The cameras look a little higher than the middle of the shape.
+        CGFloat side = ELIslandSide * zoom / 2, line = height / 2 - ELIslandLift * zoom;
+        ball.center = CGPointMake(side, line);
+        ring.center = CGPointMake(width - side, line);
         [shape addSubview:ball];
         [shape addSubview:ring];
         [root addSubview:shape];
