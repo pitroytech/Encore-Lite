@@ -314,7 +314,7 @@ static void forgetOldUpdates(void) {
     // "3": once for everybody with 0.6.15, because on iOS 17 all apps were asked for as the newer iOS until then.
     @synchronized (key) {
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-        NSArray *newer = storeVersion() ? ELPatchedApps() : @[], *before = [defaults arrayForKey:appsKey];      // no list: from 0.5.7, for all apps
+        NSArray *newer = storeVersion() ? ELOfferedApps() : @[], *before = [defaults arrayForKey:appsKey];      // no list: from 0.5.7, for all apps
         const BOOL same = before && [[NSSet setWithArray:before] isSubsetOfSet:[NSSet setWithArray:newer]];
         if (!now.length) return;
         if (same && [[defaults stringForKey:key] isEqual:now]) { if (![before isEqual:newer]) [defaults setObject:newer forKey:appsKey]; return; }
@@ -336,7 +336,8 @@ static id joined(id one, id two) {
 }
 // The list of updates is one request with all apps, and names one iOS. So it is sent twice: as the newer iOS for the apps that are patched, as this
 // phone's for all others. UpdatesTask sends it, waits for the answer and keeps that, all in `main`. If one half fails, there is no list: it is asked
-// for again, and half of one would look like all of it.
+// for again, and half of one would look like all of it. A patched app whose updates are switched off is in neither: asked for as this phone's iOS,
+// Apple could answer with an older version.
 static void hookList(void) {
     Class task = objc_getClass("UpdatesTask"), answer = objc_getClass("UpdatesResponse");
     Ivar apps = class_getInstanceVariable(task, "_apps"), response = class_getInstanceVariable(task, "_response");
@@ -346,23 +347,25 @@ static void hookList(void) {
     __block IMP old = NULL;
     old = hook(task, sel_getName(s), ^(id self) {
         void (*ask)(id, SEL) = (void (*)(id, SEL))old;
-        NSArray *all = object_getIvar(self, apps), *patched = storeVersion() ? ELPatchedApps() : nil;
+        NSArray *all = object_getIvar(self, apps), *patched = storeVersion() ? ELPatchedApps() : nil, *offered = patched ? ELOfferedApps() : nil;
         NSMutableArray *newer = [NSMutableArray array], *others = [NSMutableArray array]; unsigned long known = 0;
         if (patched) for (id app in all) {
             NSString *identifier = identifierOf([app respondsToSelector:sel_registerName("storeItemID")] ? [app valueForKey:@"storeItemID"] : nil);
             if (identifier) known++;
-            [identifier && [patched containsObject:identifier] ? newer : others addObject:app];
+            if (!identifier || ![patched containsObject:identifier]) [others addObject:app];
+            else if ([offered containsObject:identifier]) [newer addObject:app];
         }
-        if (!others.count) { ask(self, s); return; }        // also with the switch off
-        os_log(OS_LOG_DEFAULT, "EncoreInstaller: updates for %lu patched apps as iOS %{public}@, for %lu others as iOS %{public}@ (%lu of them found here, %lu in the list)",
-               (unsigned long)newer.count, storeVersion(), (unsigned long)others.count, sRealVersion, known, (unsigned long)patched.count);
+        const unsigned long held = patched ? all.count - newer.count - others.count : 0;
+        if ((!others.count && !held) || held == all.count) { ask(self, s); return; }        // also with the switch off, and never without any app
+        os_log(OS_LOG_DEFAULT, "EncoreInstaller: updates for %lu patched apps as iOS %{public}@, for %lu others as iOS %{public}@, none for %lu (%lu of them found here, %lu in the list)",
+               (unsigned long)newer.count, storeVersion(), (unsigned long)others.count, sRealVersion, held, known, (unsigned long)patched.count);
         id first = nil;
         if (newer.count) {
             object_setIvarWithStrongDefault(self, apps, newer);
             ask(self, s);
             first = object_getIvar(self, response);
         }
-        if (first || !newer.count) {
+        if (others.count && (first || !newer.count)) {
             object_setIvarWithStrongDefault(self, apps, others);
             sTruth = YES; ask(self, s); sTruth = NO;
             id second = object_getIvar(self, response);     // still the first if this one failed

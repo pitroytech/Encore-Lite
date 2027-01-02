@@ -80,7 +80,11 @@ no answer, and can be another one for the same version. One that does not run he
 there is no list. `tweak/tests/newer_list.py` runs the list itself with a made-up App Store. The daemon does not know
 of these versions, so the app looks all of them up in Apple's public list, in the App Store that each is from (`front` in `versions.plist`). Picking
 one asks for `want`: it is marked in `here.plist` and is in `patched.plist` from then on, so the App Store delivers the version for the newer iOS, and it
-is patched when it is there. `unwant` takes that back. If an unpatched app that was not picked is updated to a version for a newer iOS after all, by an update that was under way or on an iOS
+is patched when it is there. `unwant` takes that back.
+A patched app has a switch in that list. Off, it asks for `hold`, and the app is in `held.plist` next to `patched.plist`. `appstored` then leaves it out
+of both requests, and forgets the update that waits, so the App Store neither offers nor installs it. Everything else stays: the app is patched as
+before, and updated from its page in the App Store it gets the version for the newer iOS. The daemon does not know of its update any more, so the
+control app looks it up in Apple's public list. `offer` takes that back. If an unpatched app that was not picked is updated to a version for a newer iOS after all, by an update that was under way or on an iOS
 where the list cannot be split, it is left alone, a notification says once that it needs a patch now, and the control app offers it. Apps from an
 IPA file or decrypt.day are patched as before.
 

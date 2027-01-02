@@ -1007,13 +1007,13 @@ static BOOL runsHere(NSDictionary *note) {
     }
     // By the number of the App Store that an app is from, as iOS noted it. Without one, the App Store that most of the others are from.
     NSDictionary *notes = [NSDictionary dictionaryWithContentsOfFile:stateFile(@"versions.plist")], *names = [NSDictionary dictionaryWithContentsOfFile:stateFile(@"names.plist")];
-    NSArray *patched = ELPatchedApps(); NSCountedSet *fronts = [NSCountedSet set]; NSString *usual = nil;
+    NSArray *patched = ELOfferedApps(); NSCountedSet *fronts = [NSCountedSet set]; NSString *usual = nil;
     for (NSString *identifier in names) { NSString *front = text(notes[identifier][@"front"]); if (front.longLongValue > 0) [fronts addObject:front]; }
     for (NSString *front in fronts) if (!usual || [fronts countForObject:front] > [fronts countForObject:usual]) usual = front;
     if (reportsNewer()) for (NSString *identifier in names) {
         NSString *track = text(notes[identifier][@"track"]), *front = text(notes[identifier][@"front"]);
         if (front.longLongValue <= 0) front = usual ?: @"us";
-        // The daemon knows the updates of patched ones.
+        // The daemon knows the updates of patched ones, unless they are switched off.
         if (track.longLongValue <= 0 || installed[track] || (!runsHere(notes[identifier]) && [patched containsObject:identifier])) continue;
         if (!byCountry[front]) byCountry[front] = [NSMutableArray array];
         [byCountry[front] addObject:track]; installed[track] = identifier;
@@ -1107,14 +1107,14 @@ static NSString *dayOf(NSDate *date) { return [date isKindOfClass:NSDate.class] 
 }
 @end
 
-// First the patched apps, then those that run here without a patch. One of these is updated only after it was picked: encore-patch notes that, and
+// First the patched apps, each with a switch for whether the App Store offers its updates (ELOfferedApps), then those that run here without a patch. One of these is updated only after it was picked: encore-patch notes that, and
 // EncoreInstaller lets the App Store have the newer version of it.
 @interface NewerController : UITableViewController
 @end
-@implementation NewerController { NSDictionary *_notes, *_here; NSArray<NSDictionary *> *_apps, *_others; NSString *_waiting; }
+@implementation NewerController { NSDictionary *_notes, *_here; NSArray<NSDictionary *> *_apps, *_others; NSArray<NSString *> *_offered; NSMutableDictionary<NSString *, NSNumber *> *_wished; NSString *_waiting; }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad {
-    [super viewDidLoad]; self.title = EL(@"newer.row");
+    [super viewDidLoad]; self.title = EL(@"newer.row"); _wished = [NSMutableDictionary dictionary];
     self.refreshControl = [UIRefreshControl new];
     [self.refreshControl addTarget:self action:@selector(again) forControlEvents:UIControlEventValueChanged];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(changed) name:kNewerChanged object:nil];
@@ -1123,7 +1123,7 @@ static NSString *dayOf(NSDate *date) { return [date isKindOfClass:NSDate.class] 
 }
 - (void)again { [NewerVersions.shared load:YES]; }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self changed]; }
-- (void)changed { _notes = versionNotes(); _here = hereAlready(); _apps = NewerVersions.shared.apps; _others = NewerVersions.shared.others; if (!NewerVersions.shared.loading) [self.refreshControl endRefreshing]; [self.tableView reloadData]; }
+- (void)changed { _notes = versionNotes(); _here = hereAlready(); _offered = ELOfferedApps(); _apps = NewerVersions.shared.apps; _others = NewerVersions.shared.others; if (!NewerVersions.shared.loading) [self.refreshControl endRefreshing]; [self.tableView reloadData]; }
 - (NSArray<NSDictionary *> *)in:(NSInteger)section { return section ? _others : _apps; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 2; }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return MAX((NSInteger)[self in:section].count, 1); }
@@ -1146,9 +1146,36 @@ static NSString *dayOf(NSDate *date) { return [date isKindOfClass:NSDate.class] 
         content.imageProperties.maximumSize = content.imageProperties.reservedLayoutSize = CGSizeMake(36, 36);
         content.imageProperties.tintColor = UIColor.tertiaryLabelColor;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        // Switched off, it is looked up by its number in the App Store: without one it would be gone from this list.
+        if (!at.section && text(_notes[app[@"id"]][@"track"]).longLongValue > 0) {
+            cell.accessoryView = [self switchFor:app];
+            if (![_offered containsObject:app[@"id"]]) { content.secondaryText = EL(@"newer.held"); cell.selectionStyle = UITableViewCellSelectionStyleNone; }
+        }
     }
     cell.contentConfiguration = content;
     return cell;
+}
+- (UISwitch *)switchFor:(NSDictionary *)app {
+    NSString *identifier = app[@"id"]; __weak typeof(self) weak = self;
+    UISwitch *control = [[UISwitch alloc] initWithFrame:CGRectZero primaryAction:[UIAction actionWithHandler:^(UIAction *action) { [weak offer:((UISwitch *)action.sender).on of:identifier]; }]];
+    control.on = _wished[identifier] ? _wished[identifier].boolValue : [_offered containsObject:identifier];
+    control.accessibilityLabel = [NSString stringWithFormat:EL(@"newer.switch"), app[@"name"]];
+    return control;
+}
+- (void)offer:(BOOL)on of:(NSString *)identifier {
+    NSString *error = ask(identifier, on ? @"offer" : @"hold");
+    if (error) { [self changed]; [self say:EL(@"error.request") because:error]; return; }
+    const BOOL already = _wished[identifier] != nil; _wished[identifier] = @(on);
+    if (!already) [self settle:identifier tries:120];
+}
+// Until encore-patch has noted it, the switch shows what was asked for.
+- (void)settle:(NSString *)identifier tries:(int)left {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+        const BOOL done = [ELOfferedApps() containsObject:identifier] == self->_wished[identifier].boolValue;
+        if (!done && left) { [self settle:identifier tries:left - 1]; return; }
+        [self->_wished removeObjectForKey:identifier]; [self changed];
+        if (!done && self.view.window) [self say:EL(@"error.request") because:EL(@"others.busy")];
+    });
 }
 - (void)openStore:(NSDictionary *)app {
     [UIApplication.sharedApplication openURL:[NSURL URLWithString:[@"itms-apps://apps.apple.com/app/id" stringByAppendingString:app[@"track"]]] options:@{} completionHandler:nil];
@@ -1194,6 +1221,7 @@ static NSString *dayOf(NSDate *date) { return [date isKindOfClass:NSDate.class] 
     if (at.row >= (NSInteger)apps.count || _waiting) return;
     NSDictionary *app = apps[at.row];
     if (at.section) { [self choose:app]; return; }
+    if (![_offered containsObject:app[@"id"]]) return;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:EL(@"newer.ask"), app[@"name"]]
         message:[NSString stringWithFormat:EL(@"newer.warning"), versionName(_notes[app[@"id"]][@"now"]), app[@"version"], app[@"minimum"]] preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:EL(@"newer.open") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {

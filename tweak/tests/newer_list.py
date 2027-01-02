@@ -16,11 +16,12 @@ START = r'''
 #include <dlfcn.h>
 #include <objc/message.h>
 #define EL(key) key
-static NSString *folder; static NSArray *patched; static BOOL off;
+static NSString *folder; static NSArray *patched, *held; static BOOL off;
 static NSString *text(id value) { return [value isKindOfClass:NSString.class] ? value : @""; }
 static NSString *stateFile(NSString *name) { return [folder stringByAppendingPathComponent:name]; }
 static BOOL reportsNewer(void) { return !off; }
 static NSArray<NSString *> *ELPatchedApps(void) { return patched; }
+static NSArray<NSString *> *ELOfferedApps(void) { return [patched filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"NOT SELF IN %@", held ?: @[]]]; }
 @interface UIDevice : NSObject
 @property (class, readonly) UIDevice *currentDevice;
 @property (readonly) NSString *systemVersion;
@@ -105,6 +106,11 @@ int main(int argc, char **argv) { @autoreleasepool {
     if (![ids(list.others) isEqual:expected]) { NSLog(@"%@ instead of %@", ids(list.others), expected); return 1; }
     assert([ids(list.apps) isEqual:@[@"patched"]]);
     assert([asked containsObject:[abroad stringByAppendingString:@" 143441"]] && [asked containsObject:[track stringByAppendingString:@" us"]] && ![asked containsObject:[quiet stringByAppendingString:@" 143441"]]);
+
+    // Switched off, one is not in the daemon's list any more. It has to stay in this one, or it could not be switched on again.
+    held = @[@"patched"]; known = @[]; load();
+    assert([ids(list.apps) isEqual:@[@"patched"]] && [ids(list.others) isEqual:expected] && [asked containsObject:[track stringByAppendingString:@" 143441"]]);
+    held = nil; known = @[update]; load(); assert([ids(list.apps) isEqual:@[@"patched"]]);
 
     // American is updated and patched: gone from the list, without asking again.
     notes[@"american"][@"now"] = @{@"version": @"2026.37", @"build": @"1", @"minimum": @"18.0", @"runs": @NO}; patched = [patched arrayByAddingObject:@"american"];

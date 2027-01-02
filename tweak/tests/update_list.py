@@ -19,8 +19,8 @@ START = r'''
 static BOOL off, fails, silent; static int asked; static void (^held)(id, NSError *);
 static BOOL ELStoreIsOff(void) { return off; }
 static int ELDecryptDayOn(void) { return 0; }
-static NSArray *patched;
-static NSArray<NSString *> *ELPatchedApps(void) { return patched; }
+static NSArray *offered;
+static NSArray<NSString *> *ELOfferedApps(void) { return offered; }
 @interface ASDUpdatesService : NSObject
 @end
 @implementation ASDUpdatesService
@@ -47,8 +47,9 @@ int main(void) { @autoreleasepool {
     assert(opened() == 1 && [[defaults stringForKey:key] isEqual:@"off 9.9"] && opened() == 0);
     [defaults setObject:@"off 9.8" forKey:key]; assert(opened() == 1 && opened() == 0);         // after an update
     off = NO; assert(opened() == 1 && opened() == 0);
-    patched = @[@"com.example.a", @"com.example.b"]; assert(opened() == 1 && opened() == 0);         // other apps are patched
-    off = YES; assert(opened() == 1); patched = nil; assert(opened() == 0);                          // which does not matter then
+    offered = @[@"com.example.a", @"com.example.b"]; assert(opened() == 1 && opened() == 0);         // other apps are patched
+    offered = @[@"com.example.a"]; assert(opened() == 1 && opened() == 0);                           // the updates of one are switched off
+    off = YES; assert(opened() == 1); offered = nil; assert(opened() == 0);                          // which does not matter then
     off = NO; assert(opened() == 1 && [[defaults stringForKey:key] isEqual:@"on 9.9"]);
 #ifndef OLDER
     off = YES; fails = YES; assert(opened() == 1 && opened() == 1 && [[defaults stringForKey:key] isEqual:@"on 9.9"]);
@@ -67,8 +68,9 @@ DAEMON = r'''
 #include <objc/runtime.h>
 // The Mac has real ones of these.
 #define objc_getClass(name) (objc_getClass)(!strcmp(name, "LSApplicationRecord") ? "MadeUpRecord" : !strcmp(name, "AMSDevice") ? "MadeUpDevice" : !strcmp(name, "AMSURLSession") ? "MadeUpSession" : name)
-static NSArray *sPatched;
+static NSArray *sPatched, *sHeld;
 #define ELPatchedApps() sPatched
+#define ELOfferedApps() (sHeld ? ELWithout(sPatched, sHeld) : sPatched)
 #include "%s"
 #include <assert.h>
 // The daemon's own classes, as far as hookList() needs them. The numbers of the apps are their positions in `names`.
@@ -206,6 +208,12 @@ static void twoParts(void) {
     fails = 1; assert(!asked(4)->_response && sent.count == 1); fails = 0;
     sPatched = @[]; asked(3); assert([sent isEqual:(@[@[@YES, @[@1, @2, @3]]])]);
     sPatched = names; asked(3); assert([sent isEqual:(@[@[@NO, @[@1, @2, @3]]])]);
+    // Switched off: in neither part, and there is no empty one.
+    sHeld = @[@"com.example.a"]; task = asked(3); assert([sent isEqual:(@[@[@NO, @[@2, @3]]])] && task->_response->_rolloutDeferred.count == 2);
+    sPatched = @[@"com.example.a", @"com.example.b"]; task = asked(4); assert([sent isEqual:(@[@[@NO, @[@2]], @[@YES, @[@3, @4]]])] && task->_response->_rolloutDeferred.count == 3);
+    sPatched = @[@"com.example.a"]; asked(3); assert([sent isEqual:(@[@[@YES, @[@2, @3]]])]);
+    sHeld = @[@"com.example.c"]; asked(3); assert([sent isEqual:(@[@[@NO, @[@1]], @[@YES, @[@2, @3]]])]);          // not patched: as the others
+    sHeld = nil;
 
     // What names the iOS: the list by its mark, buying by the app.
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://example.invalid/updates"]];
@@ -213,14 +221,14 @@ static void twoParts(void) {
     assert([[withStoreVersion(request) valueForHTTPHeaderField:@"User-Agent"] containsString:@"iOS/27.2"]);
     [NSURLProtocol setProperty:@YES forKey:kTruth inRequest:request];
     assert([[withStoreVersion([request copy]) valueForHTTPHeaderField:@"User-Agent"] isEqual:@"appstored/1.0 iOS/16.7 model/iPhone10,3 build/20H19"]);
-    sPatched = @[@"com.example.b"];
+    sPatched = @[@"com.example.b"]; sHeld = sPatched;       // bought all the same, it is the version that gets patched
     for (int item = 1; item <= 4; item++) {
         NSMutableURLRequest *buy = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://p1-buy.itunes.apple.com/buyProduct"]];
         buy.HTTPMethod = @"POST"; buy.HTTPBody = [NSPropertyListSerialization dataWithPropertyList:@{@"salableAdamId": @(item), @"osVersion": @"?"} format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
         NSDictionary *body = [NSPropertyListSerialization propertyListWithData:withStoreVersion(buy).HTTPBody options:0 format:NULL error:nil];
         assert([body[@"osVersion"] isEqual:item == 1 || item == 3 ? @"16.7" : @"27.2"]);        // patched, and new: as the newer
     }
-    sPatched = nil;
+    sPatched = sHeld = nil;
 
     // Where the list is, for each kind of jailbreak, and what is in it.
     assert([ELRootOf(@"/usr/lib/TweakInject/EncoreInstaller.dylib") isEqual:@""] && [ELRootOf(@"/Library/MobileSubstrate/DynamicLibraries/EncoreStore.dylib") isEqual:@""]);
@@ -251,6 +259,10 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert(count(db, "SELECT count(*) FROM app_updates WHERE update_state = 0") == 2);
     sPatched = @[@"com.example.a"]; forgetOldUpdates();                          // one less: its update for a newer iOS must go
     assert(count(db, "SELECT count(*) FROM app_updates WHERE update_state = 0") == 0 && !sqlite3_exec(db, fill, NULL, NULL, NULL));
+    sHeld = sPatched; forgetOldUpdates();                                        // and one that is switched off
+    assert(count(db, "SELECT count(*) FROM app_updates WHERE update_state = 0") == 0 && !sqlite3_exec(db, fill, NULL, NULL, NULL));
+    sHeld = nil; forgetOldUpdates();                                             // on again: the next list brings it
+    assert(count(db, "SELECT count(*) FROM app_updates WHERE update_state = 0") == 2);
     [defaults setObject:@"17.2.1" forKey:key]; forgetOldUpdates();
     assert(count(db, "SELECT count(*) FROM app_updates WHERE update_state = 0") == 0);
 #ifdef SEVENTEEN

@@ -498,6 +498,32 @@ def forgotten(phone):
     assert states == {'a': 'failed', 'b': 'failed'} and patched == ['a', 'b'] and now >= tried + 2, told(phone)
 
 
+def held(phone):
+    """Updates of a patched app can be switched off. It stays one that is patched, and deleted and installed again it is new."""
+    phone.more = {'ENCORE_TEST_IOS': '16.7' if phone.system == '16' else '17.3'}
+    newer(phone, 'Z', '15.0')
+    whole(phone, 'first')
+    newer(phone, 'A'); newer(phone, 'B')
+    whole(phone, 'new apps')                        # as far as it gets here: there is no helper that decrypts
+    file = phone.root / 'usr/share/encore-lite/held.plist'
+    assert told(phone)[1] == ['a', 'b'] and not file.exists()
+    for name in 'ab': (phone.choices / ('com.example.' + name)).write_text('hold')
+    whole(phone, 'switched off')
+    assert sorted(plistlib.loads(file.read_bytes())) == ['com.example.a', 'com.example.b'] and told(phone)[1] == ['a', 'b'], told(phone)
+    assert file.stat().st_mode & 0o777 == 0o644 and read(phone, 'result.plist')['com.example.a']['error'] == ''
+    quiet(phone, 'after the switch')
+    (phone.choices / 'com.example.b').write_text('offer')
+    whole(phone, 'on again')
+    assert plistlib.loads(file.read_bytes()) == ['com.example.a']
+    tried = told(phone)[3]
+    newer(phone, 'A', version='2')                  # updated all the same
+    whole(phone, 'an update')
+    assert told(phone)[3] > tried and plistlib.loads(file.read_bytes()) == ['com.example.a'], told(phone)
+    shutil.rmtree(phone.apps / 'A-2')
+    whole(phone, 'deleted')
+    assert plistlib.loads(file.read_bytes()) == []
+
+
 def same_version(phone):
     """The same version again, with what the App Store had left out for another iOS: what is noted about it has to follow."""
     phone.more = {'ENCORE_TEST_IOS': '16.7' if phone.system == '16' else '17.3'}
@@ -619,7 +645,7 @@ def shared(phone):
 
 
 def main():
-    cases = [(c, '16') for c in (already, picked, forgotten, same_version, switches, switchesRootless, removed, upgraded, shared, stopped, anyway, libraries, programs, left_out, nowhere, itself, somewhere, a_file, impossible, arrival, replaced, asked, later)] + [(c, '17') for c in (already, picked, forgotten, same_version, switchesRootless, removed, upgraded, nowhere, late, arrival, anyway, stopped)]
+    cases = [(c, '16') for c in (already, picked, held, forgotten, same_version, switches, switchesRootless, removed, upgraded, shared, stopped, anyway, libraries, programs, left_out, nowhere, itself, somewhere, a_file, impossible, arrival, replaced, asked, later)] + [(c, '17') for c in (already, picked, held, forgotten, same_version, switchesRootless, removed, upgraded, nowhere, late, arrival, anyway, stopped)]
     cases += [(c, '15.6') for c in (isolated, allApps, exportFails)]
 
     def one(case):

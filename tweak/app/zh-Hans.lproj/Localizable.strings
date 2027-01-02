@@ -80,7 +80,9 @@
 "newer.row" = "App Store 更新";
 "newer.hint" = "这些 App 已安装在本机上，最新版需要更高版本的 iOS。";
 "newer.header" = "已适配的 App";
-"newer.footer" = "轻点 App 可前往 App Store 更新。若已在系统设置中开启 App 自动更新，App Store 也可能自动安装新版本。下拉可重新检查。";
+"newer.footer" = "关闭某个 App 后，App Store 不再提供它的更新，App 保持已适配状态，可继续使用。轻点 App 可前往 App Store 更新。若已在系统设置中开启 App 自动更新，App Store 也可能自动更新已开启的 App。下拉可重新检查。";
+"newer.held" = "不提供更新";
+"newer.switch" = "提供“%@”的更新";
 "newer.loading" = "正在检查…";
 "newer.none" = "没有可更新的 App";
 "newer.failed" = "无法检查更新";

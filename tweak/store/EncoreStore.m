@@ -528,7 +528,7 @@ static void hookedLayout(UIView *self, SEL _cmd) {
 // The App Store keeps the list of updates it was given. After App Store compatibility was turned off, that still had the versions for a newer
 // iOS, and offered them. Ask for a new list once after each change of the switch, and once after each update of Encore Lite: until 0.5.0 Apple
 // was told the wrong version here, and the list that came back stayed. Also when other apps are patched, because only their
-// updates are asked for as a newer iOS. Noted only when the list has come, so that a failure is tried again.
+// updates are asked for as a newer iOS, or when one is switched off or on. Noted only when the list has come, so that a failure is tried again.
 #ifndef ENCORE_VERSION
 #define ENCORE_VERSION ""
 #endif
@@ -537,7 +537,8 @@ static void reloadUpdates(void) {               // main thread
     NSString *const key = @"EncoreLiteCompatibility";
     NSString *state = ELDecryptDayOn() ? @"newest" : ELStoreIsOff() ? @"off" : @"on";
     NSString *now = [state stringByAppendingString:@" " ENCORE_VERSION];
-    if (![state isEqual:@"off"] && ELPatchedApps().count) now = [now stringByAppendingFormat:@" %@", [ELPatchedApps() componentsJoinedByString:@" "]];
+    NSArray *offered = [state isEqual:@"off"] ? nil : ELOfferedApps();
+    if (offered.count) now = [now stringByAppendingFormat:@" %@", [offered componentsJoinedByString:@" "]];
     if ([asking isEqual:now] || [[NSUserDefaults.standardUserDefaults stringForKey:key] isEqual:now]) return;
     Class updates = objc_getClass("ASDUpdatesService"); SEL service = sel_registerName("defaultService");
     if (![updates respondsToSelector:service]) return;

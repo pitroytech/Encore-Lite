@@ -80,7 +80,9 @@
 "newer.row" = "Apps You Can Update";
 "newer.hint" = "Apps you have whose latest version needs a newer iOS.";
 "newer.header" = "Patched Apps";
-"newer.footer" = "Tap an app to update it in the App Store. With automatic updates on, the App Store may also update these by itself. Pull down to look again.";
+"newer.footer" = "Turn an app off and the App Store does not offer its updates. It stays patched and keeps working. Tap an app to update it in the App Store. With automatic updates on, the App Store may also update the ones that are on. Pull down to look again.";
+"newer.held" = "Update not offered";
+"newer.switch" = "Offer updates of %@";
 "newer.loading" = "Checking…";
 "newer.none" = "Nothing to update";
 "newer.failed" = "Could not check";

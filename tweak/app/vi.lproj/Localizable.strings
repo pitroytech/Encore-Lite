@@ -80,7 +80,9 @@
 "newer.row" = "Ứng dụng có thể cập nhật";
 "newer.hint" = "Ứng dụng bạn đang có mà phiên bản mới nhất cần iOS mới hơn.";
 "newer.header" = "Ứng dụng đã vá";
-"newer.footer" = "Chọn ứng dụng để cập nhật trong App Store. Nếu bật tự động cập nhật, App Store cũng có thể tự cập nhật chúng. Kéo xuống để kiểm tra lại.";
+"newer.footer" = "Tắt một ứng dụng thì App Store không hiện bản cập nhật của nó nữa. Ứng dụng vẫn được vá và vẫn chạy bình thường. Chọn ứng dụng để cập nhật trong App Store. Nếu bật tự động cập nhật, App Store cũng có thể tự cập nhật những ứng dụng đang bật. Kéo xuống để kiểm tra lại.";
+"newer.held" = "Không hiện bản cập nhật";
+"newer.switch" = "Hiện bản cập nhật của %@";
 "newer.loading" = "Đang kiểm tra…";
 "newer.none" = "Không có gì để cập nhật";
 "newer.failed" = "Không kiểm tra được";
