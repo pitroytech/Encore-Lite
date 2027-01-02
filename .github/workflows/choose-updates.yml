@@ -1,0 +1,56 @@
+name: Rootless, choose updates
+on:
+  push:
+    branches: [ci/choose-updates]
+permissions:
+  contents: read
+env:
+  VERSION: 0.7.1+updates.1
+  PYTHONUTF8: 1
+jobs:
+  rootless:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          set -eu
+          ls -d /Applications/Xcode*.app; xcodebuild -version; clang --version | head -1
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --retry 3 -fsSL https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_arm64 -o "$RUNNER_TEMP/bin/ldid"
+          echo "99b8c3052c188184e259b9c512f8ceb7c40ca89e44c99bb96b38c4bd635ff4df  $RUNNER_TEMP/bin/ldid" | shasum -a 256 -c -
+          chmod 755 "$RUNNER_TEMP/bin/ldid"; echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/py"; "$RUNNER_TEMP/py/bin/pip" -q install numpy; echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
+      - name: Official 0.7.1
+        run: |
+          curl --retry 3 -fsSL https://repo.px86.dev/debs/dev.px86.encore-lite_0.7.1_iphoneos-arm64.deb -o base.deb
+          echo '0f63f018b39b669918b378af312781865c8c051652e23c027193c969aaf96108  base.deb' | shasum -a 256 -c -
+      - name: Build
+        run: |
+          set -eu
+          bash tweak/app/build_app.sh
+          python3 .github/parts.py "$VERSION"
+          mkdir -p dist; libs=/var/jb/Library/MobileSubstrate/DynamicLibraries; out=build/tweak/device
+          for f in EncoreInstaller EncoreStore; do lipo $out/$f.dylib -verify_arch arm64 arm64e; otool -L $out/$f.dylib; done
+          python3 .github/repack.py base.deb "dist/dev.px86.encore-lite_${VERSION}_iphoneos-arm64.deb" "$VERSION" \
+            /var/jb/Applications/EncoreLite.app=build/app/EncoreLite.app /var/jb/usr/bin/encore-patch=$out/encore-patch \
+            $libs/EncoreStore.dylib=$out/EncoreStore.dylib $libs/EncoreInstaller.dylib=$out/EncoreInstaller.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rootless
+          path: dist/
+          retention-days: 5
+          if-no-files-found: error
+      - name: Short tests
+        if: ${{ !cancelled() }}
+        run: |
+          bad=0; for t in localization update_list newer_list settings waiting; do echo "== $t"; python3 tweak/tests/$t.py || bad=1; done; exit $bad
+      - name: State of encore-patch
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          python3 tweak/build.py --host
+          python3 tweak/tests/state.py
