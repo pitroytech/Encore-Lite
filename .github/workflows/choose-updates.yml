@@ -9,7 +9,11 @@ env:
   PYTHONUTF8: 1
 jobs:
   rootless:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -20,8 +24,9 @@ jobs:
           set -eu
           ls -d /Applications/Xcode*.app; xcodebuild -version; clang --version | head -1
           mkdir -p "$RUNNER_TEMP/bin"
-          curl --retry 3 -fsSL https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_arm64 -o "$RUNNER_TEMP/bin/ldid"
-          echo "99b8c3052c188184e259b9c512f8ceb7c40ca89e44c99bb96b38c4bd635ff4df  $RUNNER_TEMP/bin/ldid" | shasum -a 256 -c -
+          case "$(uname -m)" in arm64) sum=99b8c3052c188184e259b9c512f8ceb7c40ca89e44c99bb96b38c4bd635ff4df ;; *) sum=d15baf446b7908b202210f3d852e8ba794c6fba4d7f83fe55f9db89b2a2ff9f6 ;; esac
+          curl --retry 3 -fsSL https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_$(uname -m) -o "$RUNNER_TEMP/bin/ldid"
+          echo "$sum  $RUNNER_TEMP/bin/ldid" | shasum -a 256 -c -
           chmod 755 "$RUNNER_TEMP/bin/ldid"; echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           python3 -m venv "$RUNNER_TEMP/py"; "$RUNNER_TEMP/py/bin/pip" -q install numpy; echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
       - name: Official 0.7.1
@@ -40,7 +45,7 @@ jobs:
             $libs/EncoreStore.dylib=$out/EncoreStore.dylib $libs/EncoreInstaller.dylib=$out/EncoreInstaller.dylib
       - uses: actions/upload-artifact@v4
         with:
-          name: rootless
+          name: rootless-${{ matrix.runner }}
           path: dist/
           retention-days: 5
           if-no-files-found: error
